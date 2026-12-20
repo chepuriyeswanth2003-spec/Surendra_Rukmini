@@ -14,11 +14,12 @@ const CONFIG = {
 const PREVIEW_WIDTH = 360;
 const CACHE_KEY = "engagement_photos_cache_v1";
 
-const thumb = (id, w) => `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
+const thumb = (id, w) => `https://lh3.googleusercontent.com/d/${id}=w${w}`;
+const thumbFallback = (id, w) => `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
 const fullResUrl = (id) => `https://lh3.googleusercontent.com/d/${id}=s0`;
 
 // Background queue to cache full-quality images after fast previews load
-const MAX_FULL_CONCURRENT = 2;
+const MAX_FULL_CONCURRENT = 1;
 const preloadedFullIds = new Set();
 const fullQueue = [];
 let activeFullDownloads = 0;
@@ -28,16 +29,18 @@ function pumpFullQueue() {
     const id = fullQueue.shift();
     activeFullDownloads++;
     const img = new Image();
-    const done = () => {
-      activeFullDownloads--;
-      pumpFullQueue();
+    const finish = () => {
+      setTimeout(() => {
+        activeFullDownloads--;
+        pumpFullQueue();
+      }, 300);
     };
-    img.onload = done;
+    img.onload = finish;
     img.onerror = () => {
       const fb = new Image();
-      fb.onload = done;
-      fb.onerror = done;
-      fb.src = thumb(id, 2400);
+      fb.onload = finish;
+      fb.onerror = finish;
+      fb.src = thumbFallback(id, 2400);
     };
     img.src = fullResUrl(id);
   }
@@ -137,12 +140,22 @@ async function fetchPhotosFromDrive(folderId, apiKey) {
 function PhotoTile({ photo, index, total, onOpen, isTrigger, onTrigger }) {
   const [loaded, setLoaded] = useState(false);
   const [src, setSrc] = useState(() => thumb(photo.id, PREVIEW_WIDTH));
+  const retryRef = useRef(0);
   const tileRef = useRef(null);
+  const imgRef = useRef(null);
 
   useEffect(() => {
+    retryRef.current = 0;
     setLoaded(false);
     setSrc(thumb(photo.id, PREVIEW_WIDTH));
   }, [photo.id]);
+
+  useEffect(() => {
+    if (imgRef.current?.complete && imgRef.current?.naturalWidth > 0) {
+      setLoaded(true);
+      queueFullResPreload(photo.id);
+    }
+  }, [src, photo.id]);
 
   useEffect(() => {
     if (!isTrigger || !tileRef.current) return;
@@ -166,6 +179,7 @@ function PhotoTile({ photo, index, total, onOpen, isTrigger, onTrigger }) {
         onClick={() => onOpen(index)}
       >
         <img
+          ref={imgRef}
           src={src}
           loading="lazy"
           decoding="async"
@@ -176,8 +190,13 @@ function PhotoTile({ photo, index, total, onOpen, isTrigger, onTrigger }) {
             queueFullResPreload(photo.id);
           }}
           onError={() => {
-            if (!src.includes("lh3.googleusercontent.com")) {
-              setSrc(`https://lh3.googleusercontent.com/d/${photo.id}=w${PREVIEW_WIDTH}`);
+            const attempt = ++retryRef.current;
+            if (attempt === 1) {
+              setSrc(thumbFallback(photo.id, PREVIEW_WIDTH));
+            } else if (attempt <= 3) {
+              setTimeout(() => {
+                setSrc(`${thumb(photo.id, PREVIEW_WIDTH)}&r=${attempt}`);
+              }, attempt * 1500);
             }
           }}
         />
