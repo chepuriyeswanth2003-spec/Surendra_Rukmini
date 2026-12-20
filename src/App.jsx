@@ -11,47 +11,10 @@ const CONFIG = {
   newestFirst: true,
 };
 
-const PREVIEW_WIDTH = 360;
 const CACHE_KEY = "engagement_photos_cache_v1";
 
-const thumb = (id, w) => `https://lh3.googleusercontent.com/d/${id}=w${w}`;
-const thumbFallback = (id, w) => `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
 const fullResUrl = (id) => `https://lh3.googleusercontent.com/d/${id}=s0`;
-
-// Background queue to cache full-quality images after fast previews load
-const MAX_FULL_CONCURRENT = 1;
-const preloadedFullIds = new Set();
-const fullQueue = [];
-let activeFullDownloads = 0;
-
-function pumpFullQueue() {
-  while (activeFullDownloads < MAX_FULL_CONCURRENT && fullQueue.length > 0) {
-    const id = fullQueue.shift();
-    activeFullDownloads++;
-    const img = new Image();
-    const finish = () => {
-      setTimeout(() => {
-        activeFullDownloads--;
-        pumpFullQueue();
-      }, 300);
-    };
-    img.onload = finish;
-    img.onerror = () => {
-      const fb = new Image();
-      fb.onload = finish;
-      fb.onerror = finish;
-      fb.src = thumbFallback(id, 2400);
-    };
-    img.src = fullResUrl(id);
-  }
-}
-
-function queueFullResPreload(id) {
-  if (!id || preloadedFullIds.has(id)) return;
-  preloadedFullIds.add(id);
-  fullQueue.push(id);
-  pumpFullQueue();
-}
+const fullResFallback = (id) => `https://drive.google.com/thumbnail?id=${id}&sz=w2400`;
 
 function readCache() {
   try {
@@ -139,7 +102,7 @@ async function fetchPhotosFromDrive(folderId, apiKey) {
 
 function PhotoTile({ photo, index, total, onOpen, isTrigger, onTrigger }) {
   const [loaded, setLoaded] = useState(false);
-  const [src, setSrc] = useState(() => thumb(photo.id, PREVIEW_WIDTH));
+  const [src, setSrc] = useState(() => fullResUrl(photo.id));
   const retryRef = useRef(0);
   const tileRef = useRef(null);
   const imgRef = useRef(null);
@@ -147,13 +110,12 @@ function PhotoTile({ photo, index, total, onOpen, isTrigger, onTrigger }) {
   useEffect(() => {
     retryRef.current = 0;
     setLoaded(false);
-    setSrc(thumb(photo.id, PREVIEW_WIDTH));
+    setSrc(fullResUrl(photo.id));
   }, [photo.id]);
 
   useEffect(() => {
     if (imgRef.current?.complete && imgRef.current?.naturalWidth > 0) {
       setLoaded(true);
-      queueFullResPreload(photo.id);
     }
   }, [src, photo.id]);
 
@@ -185,17 +147,14 @@ function PhotoTile({ photo, index, total, onOpen, isTrigger, onTrigger }) {
           decoding="async"
           alt=""
           className={loaded ? "ok" : ""}
-          onLoad={() => {
-            setLoaded(true);
-            queueFullResPreload(photo.id);
-          }}
+          onLoad={() => setLoaded(true)}
           onError={() => {
             const attempt = ++retryRef.current;
             if (attempt === 1) {
-              setSrc(thumbFallback(photo.id, PREVIEW_WIDTH));
+              setSrc(fullResFallback(photo.id));
             } else if (attempt <= 3) {
               setTimeout(() => {
-                setSrc(`${thumb(photo.id, PREVIEW_WIDTH)}&r=${attempt}`);
+                setSrc(`${fullResUrl(photo.id)}?r=${attempt}`);
               }, attempt * 1500);
             }
           }}
@@ -229,7 +188,6 @@ export default function App() {
   const loadingRef = useRef(false);
   const knownRef = useRef(new Set((initialCache?.photos || []).map((p) => p.id)));
   const lastFetchedRef = useRef(initialCache?.savedAt || 0);
-  const lbReqRef = useRef(0);
   const closeBtnRef = useRef(null);
   const touchStartXRef = useRef(0);
 
@@ -361,24 +319,7 @@ export default function App() {
       const cur = (index + photos.length) % photos.length;
       setLbIndex(cur);
       const id = photos[cur].id;
-      const reqId = ++lbReqRef.current;
-
-      // Show cached compressed preview immediately, then upgrade to full quality
-      setLbSrc(thumb(id, PREVIEW_WIDTH));
-      const fullImg = new Image();
-      const targetFull = fullResUrl(id);
-      fullImg.onload = () => {
-        if (lbReqRef.current === reqId) setLbSrc(targetFull);
-      };
-      fullImg.onerror = () => {
-        const fallback = thumb(id, 2400);
-        const fbImg = new Image();
-        fbImg.onload = () => {
-          if (lbReqRef.current === reqId) setLbSrc(fallback);
-        };
-        fbImg.src = fallback;
-      };
-      fullImg.src = targetFull;
+      setLbSrc(fullResUrl(id));
 
       const nextPhoto = photos[(cur + 1) % photos.length];
       if (nextPhoto) {
@@ -585,10 +526,8 @@ export default function App() {
             src={lbSrc}
             alt=""
             onError={() => {
-              if (!lbSrc.includes("lh3.googleusercontent.com")) {
-                setLbSrc(
-                  `https://lh3.googleusercontent.com/d/${currentLbPhoto.id}=w1600`
-                );
+              if (lbSrc.includes("lh3.googleusercontent.com")) {
+                setLbSrc(fullResFallback(currentLbPhoto.id));
               }
             }}
           />
