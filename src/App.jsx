@@ -13,8 +13,9 @@ const CONFIG = {
 
 const CACHE_KEY = "engagement_photos_cache_v1";
 
-const fullResUrl = (id) => `https://lh3.googleusercontent.com/d/${id}=s0`;
-const fullResFallback = (id) => `https://drive.google.com/thumbnail?id=${id}&sz=w2400`;
+const IMAGE_SIZE = 1080;
+const fullResUrl = (id) => `https://lh3.googleusercontent.com/d/${id}=w${IMAGE_SIZE}`;
+const fullResFallback = (id) => `https://drive.google.com/thumbnail?id=${id}&sz=w${IMAGE_SIZE}`;
 
 function readCache() {
   try {
