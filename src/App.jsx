@@ -17,6 +17,39 @@ const CACHE_KEY = "engagement_photos_cache_v1";
 const thumb = (id, w) => `https://drive.google.com/thumbnail?id=${id}&sz=w${w}`;
 const fullResUrl = (id) => `https://lh3.googleusercontent.com/d/${id}=s0`;
 
+// Background queue to cache full-quality images after fast previews load
+const MAX_FULL_CONCURRENT = 2;
+const preloadedFullIds = new Set();
+const fullQueue = [];
+let activeFullDownloads = 0;
+
+function pumpFullQueue() {
+  while (activeFullDownloads < MAX_FULL_CONCURRENT && fullQueue.length > 0) {
+    const id = fullQueue.shift();
+    activeFullDownloads++;
+    const img = new Image();
+    const done = () => {
+      activeFullDownloads--;
+      pumpFullQueue();
+    };
+    img.onload = done;
+    img.onerror = () => {
+      const fb = new Image();
+      fb.onload = done;
+      fb.onerror = done;
+      fb.src = thumb(id, 2400);
+    };
+    img.src = fullResUrl(id);
+  }
+}
+
+function queueFullResPreload(id) {
+  if (!id || preloadedFullIds.has(id)) return;
+  preloadedFullIds.add(id);
+  fullQueue.push(id);
+  pumpFullQueue();
+}
+
 function readCache() {
   try {
     const raw = localStorage.getItem(CACHE_KEY);
@@ -138,7 +171,10 @@ function PhotoTile({ photo, index, total, onOpen, isTrigger, onTrigger }) {
           decoding="async"
           alt=""
           className={loaded ? "ok" : ""}
-          onLoad={() => setLoaded(true)}
+          onLoad={() => {
+            setLoaded(true);
+            queueFullResPreload(photo.id);
+          }}
           onError={() => {
             if (!src.includes("lh3.googleusercontent.com")) {
               setSrc(`https://lh3.googleusercontent.com/d/${photo.id}=w${PREVIEW_WIDTH}`);
